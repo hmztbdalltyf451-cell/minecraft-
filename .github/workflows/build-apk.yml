@@ -1,3 +1,4 @@
+
 name: Build APK
 
 on:
@@ -8,18 +9,39 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     env:
-      # ضع رابط الـ Backend (Bot-Hosting) هنا، أو أنشئ Secret باسم API_BASE_URL
-      API_URL: ${{ secrets.API_BASE_URL || 'https://YOUR-BACKEND-URL' }}
+      API_URL: ${{ secrets.API_BASE_URL }}
+
     steps:
       - uses: actions/checkout@v4
 
       - name: Locate Flutter app
+        shell: bash
         run: |
-          if [ -f flutter_app/pubspec.yaml ]; then APP=flutter_app
-          elif [ -f pubspec.yaml ]; then APP=.
-          else echo "pubspec.yaml not found"; find . -maxdepth 3 -not -path './.git/*' | head -50; exit 1; fi
+          if [ -f servers_mb_package/flutter_app/pubspec.yaml ]; then
+            APP=servers_mb_package/flutter_app
+          elif [ -f flutter_app/pubspec.yaml ]; then
+            APP=flutter_app
+          elif [ -f pubspec.yaml ]; then
+            APP=.
+          else
+            echo "Flutter pubspec.yaml not found"
+            exit 1
+          fi
           echo "APP_DIR=$APP" >> "$GITHUB_ENV"
+          echo "Flutter app: $APP"
+
+      - name: Check Backend URL
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "ERROR: GitHub Secret API_BASE_URL is missing"
+            exit 1
+          fi
+          if [[ "$API_URL" != https://* ]]; then
+            echo "ERROR: Backend URL must start with https://"
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -31,34 +53,29 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android platform files (missing from repo)
+      - name: Generate Android platform files
         working-directory: ${{ env.APP_DIR }}
         run: |
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            cp pubspec.yaml /tmp/pubspec.yaml.bak
-            cp lib/main.dart /tmp/main.dart.bak
             flutter create . --platforms=android --project-name servers_mb --org com.serversmb
-            cp /tmp/pubspec.yaml.bak pubspec.yaml
-            cp /tmp/main.dart.bak lib/main.dart
-            rm -rf test
           fi
 
-      - name: Patch manifest (INTERNET permission + app name)
+      - name: Configure Android manifest
         working-directory: ${{ env.APP_DIR }}
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' "$M" || \
             sed -i '0,/<application/s//<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' "$M"
           sed -i 's/android:label="[^"]*"/android:label="SERVERS MB"/' "$M"
-          cat "$M"
 
       - name: Build release APK
         working-directory: ${{ env.APP_DIR }}
         run: |
           flutter pub get
-          flutter build apk --release --dart-define=API_BASE_URL=$API_URL
+          flutter build apk --release --dart-define=API_BASE_URL="$API_URL"
 
       - uses: actions/upload-artifact@v4
         with:
           name: SERVERS-MB-apk
           path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
