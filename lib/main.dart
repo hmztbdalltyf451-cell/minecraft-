@@ -203,10 +203,9 @@ class _DashboardPageState extends State<DashboardPage> {
             if(result!=null && result.files.isNotEmpty) setDialogState(()=>worldFileName=result.files.single.name);
           },
           icon:const Icon(Icons.folder_open),label:Text(worldFileName??'اختيار ملف العالم (.mcworld / .zip)')),
-        ),
         if(serverType=='world_import') const Text('سيُسجّل اسم الملف في الطلب؛ رفع الملف وتخزينه السحابي يحتاج إعداد مساحة تخزين دائمة.',style:TextStyle(fontSize:11,color:Colors.orangeAccent)),
       ]),
-      actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('إرسال الطلب'))]));
+      actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('إرسال الطلب'))])));
     if(ok==true){try{await Api.call('/api/server-requests',method:'POST',body:{'name':n.text,'version':v.text,'maxPlayers':int.tryParse(m.text)??10,'serverType':serverType,'worldFileName':worldFileName});await load();}catch(e){setState(()=>error=e.toString());}}
   }
   Future<void> review(dynamic req,String action) async {
@@ -238,7 +237,7 @@ class _DashboardPageState extends State<DashboardPage> {
         leading:const CircleAvatar(backgroundColor:Color(0xFF25451A),child:Icon(Icons.grass,color:green)),
         title:Text('${s['name']}'),subtitle:Text('الحالة: ${s['status']}  •  الإصدار: ${s['game_version']}  •  اللاعبون حتى ${s['max_players']}'),
         onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ServerDetailsPage(server:s))),
-        trailing:Wrap(mainAxisSize:MainAxisSize.min,children:[
+        trailing:Row(mainAxisSize:MainAxisSize.min,children:[
           IconButton(tooltip:'تفاصيل وبيانات الدخول',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ServerDetailsPage(server:s))),icon:const Icon(Icons.play_circle_fill,color:green)),
           if(admin) IconButton(onPressed:()=>deleteServer(s),icon:const Icon(Icons.delete_outline,color:Colors.redAccent)),
         ]),
