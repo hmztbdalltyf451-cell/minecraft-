@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on:
@@ -67,6 +66,31 @@ jobs:
           grep -q 'android.permission.INTERNET' "$M" || \
             sed -i '0,/<application/s//<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' "$M"
           sed -i 's/android:label="[^"]*"/android:label="SERVERS MB"/' "$M"
+
+      - name: Force compileSdk 36 for all Android modules
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/force-compile-sdk.gradle" <<'GRADLE'
+          allprojects {
+              afterEvaluate { p ->
+                  def ext = p.extensions.findByName('android')
+                  if (ext != null) {
+                      try {
+                          def cur = null
+                          try { cur = ext.compileSdk } catch (Throwable ignored) {}
+                          if (cur == null || cur < 36) {
+                              ext.compileSdk = 36
+                          }
+                      } catch (Throwable t1) {
+                          try { ext.compileSdkVersion(36) } catch (Throwable t2) {
+                              println "compileSdk override failed for ${p.name}: ${t2.message}"
+                          }
+                      }
+                  }
+              }
+          }
+          GRADLE
+          cat "$HOME/.gradle/init.d/force-compile-sdk.gradle"
 
       - name: Build release APK
         working-directory: ${{ env.APP_DIR }}
