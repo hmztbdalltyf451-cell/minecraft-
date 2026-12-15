@@ -59,6 +59,38 @@ jobs:
             flutter create . --platforms=android --project-name servers_mb --org com.serversmb
           fi
 
+      - name: Unpack images pack (assets_pack.zip)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          Z=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -name assets_pack.zip -not -path '*/node_modules/*' | head -1)
+          if [ -n "$Z" ]; then
+            unzip -o "$Z" -d assets/images
+            ls assets/images
+          else
+            echo "WARNING: assets_pack.zip not found - building without the new images"
+          fi
+
+      - name: Set launcher icon from assets/images/app_icon.jpg
+        continue-on-error: true
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+          python3 - <<'PY'
+          import os, shutil
+          from PIL import Image
+          src = Image.open('assets/images/app_icon.jpg').convert('RGB')
+          res = 'android/app/src/main/res'
+          for d in os.listdir(res):
+              if d.startswith('mipmap-anydpi'):
+                  shutil.rmtree(os.path.join(res, d))
+          sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          for k, v in sizes.items():
+              d = os.path.join(res, 'mipmap-' + k)
+              os.makedirs(d, exist_ok=True)
+              src.resize((v, v), Image.LANCZOS).save(os.path.join(d, 'ic_launcher.png'))
+          print('icon updated')
+          PY
+
       - name: Configure Android manifest
         working-directory: ${{ env.APP_DIR }}
         run: |
