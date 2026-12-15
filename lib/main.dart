@@ -1332,4 +1332,142 @@ class _DashboardPageState extends State<DashboardPage> {
         admin: admin,
         onOpen: () => Navigator.push(context, fadeRoute(ServerDetailsPage(server: s))),
         onDelete: () => deleteServer(s),
-        onStar
+        onStart: () => notReady(context),
+        onStop: () => notReady(context),
+      ),
+    );
+  }
+
+  Widget _requestItem(dynamic r, bool admin) {
+    final st = '${r['status']}';
+    final label = st == 'pending' ? 'بانتظار الموافقة' : (st == 'approved' ? 'تمت الموافقة' : (st == 'rejected' ? 'مرفوض' : st));
+    final col = st == 'pending' ? Colors.amberAccent : (st == 'approved' ? green : const Color(0xFFFF5252));
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: glassBox(r: 16, border: col),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${r['server_name'] ?? ''}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                Text('$label • ${r['requester'] ?? 'طلبك'}', style: TextStyle(color: col, fontSize: 13)),
+              ],
+            ),
+          ),
+          if (admin && st == 'pending') ...[
+            GlassBtn(icon: Icons.check, size: 46, onTap: () => review(r, 'approve')),
+            const SizedBox(width: 10),
+            GlassBtn(icon: Icons.close, size: 46, onTap: () => review(r, 'reject')),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final admin = Api.user?['role'] == 'admin';
+    return MbShell(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        floatingActionButton: SizedBox(
+          width: 200,
+          child: PixButton(label: 'طلب سيرفر', icon: Icons.add, height: 60, gem: 1, onTap: () => createRequest()),
+        ),
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: load,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+              children: [
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/images/app_icon.jpg',
+                        width: 42,
+                        height: 42,
+                        errorBuilder: (a, b, c) => const Icon(Icons.grass, color: green, size: 36),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      'SERVERS MB',
+                      style: TextStyle(
+                        color: green,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 22,
+                        shadows: [Shadow(color: Color(0x888BFF35), blurRadius: 12)],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    GlassBtn(icon: Sfx.musicMuted ? Icons.music_off : Icons.music_note, onTap: toggleMusic),
+                    const SizedBox(width: 8),
+                    GlassBtn(icon: Icons.refresh, onTap: () => load()),
+                    const Spacer(),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: glassBox(r: 20),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('أهلاً ${Api.user?['name'] ?? ''}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                            const SizedBox(height: 4),
+                            Text('الصلاحية: ${admin ? 'مسؤول' : 'عضو'}', style: const TextStyle(color: green)),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0x33000000),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: green),
+                        ),
+                        child: Text('${servers.length}/5', style: const TextStyle(color: green, fontSize: 22, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (error.isNotEmpty)
+                  Padding(padding: const EdgeInsets.all(8), child: Text(error, style: const TextStyle(color: Colors.redAccent))),
+                if (loading) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(color: green)),
+                const SizedBox(height: 18),
+                const Text('السيرفرات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 10),
+                if (servers.isEmpty && !loading)
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: glassBox(r: 18),
+                    child: const Text('لا توجد سيرفرات بعد. اطلب سيرفرك الأول من الزر بالأسفل.', textAlign: TextAlign.center),
+                  ),
+                for (var i = 0; i < servers.length; i++) _serverItem(i, admin),
+                const SizedBox(height: 8),
+                const Text('طلبات الإنشاء', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 10),
+                if (requests.isEmpty) const Text('لا توجد طلبات.', style: TextStyle(color: Colors.white70)),
+                for (final r in requests) _requestItem(r, admin),
+                const SizedBox(height: 20),
+                const Text(
+                  'ملاحظة: التشغيل والإيقاف الفعلي للسيرفرات سيُربط في المرحلة القادمة.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
