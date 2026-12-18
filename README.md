@@ -1,5 +1,39 @@
 # SERVERS MB — Flutter app
 
+## المرحلة الجديدة: Firebase + Aternos + دردشة ومايك
+
+طريقة التشغيل القديمة (backend + المنصات + bot-hosting) لم تُمسّ. أُضيفت فوقها طبقة Firebase:
+
+| الملف | الوظيفة |
+|---|---|
+| `database.rules.json` | قواعد Realtime Database (الصقها في Firebase ← Realtime Database ← Rules) |
+| `lib/fb/fb.dart` | تسجيل/دخول + قراءة/كتابة + بث حيّ (REST + SSE، بدون google-services.json) |
+| `lib/screens/auth.dart` | دخول، إنشاء حساب، صورة بروفايل إلزامية |
+| `lib/screens/social.dart` | أصدقاء (بحث بالـ ID)، إشعارات (طلبات + دعوات)، حسابي |
+| `lib/screens/aternos.dart` | سيرفرات Aternos، «العب الآن»، دعوة أصدقاء، جسر المتصفح |
+| `lib/chat/*` | دردشة، مايك (اضغط مطولاً)، لوحة عائمة فوق اللعبة |
+
+### إعداد Firebase (مرة واحدة)
+1. Authentication ← Sign-in method ← فعّل **Email/Password**.
+2. Realtime Database ← Rules ← الصق محتوى `database.rules.json` ← Publish.
+3. Project settings ← General ← انسخ **Web API Key**، وأضفه كـ GitHub Secret باسم `FIREBASE_API_KEY`
+   (أو ضعه مباشرة في `lib/fb/fb.dart` مكان `PUT_YOUR_WEB_API_KEY_HERE`).
+4. إن كان رابط قاعدة البيانات ليس `https://slaw-3a991-default-rtdb.firebaseio.com` (مثلاً منطقة أوروبا
+   `...europe-west1.firebasedatabase.app`) فأضف Secret باسم `FIREBASE_DB_URL`.
+5. أنشئ حساب المطوّر من التطبيق (إنشاء حساب) بكلمة المرور المطلوبة، ثم من Firebase:
+   Authentication ← Users ← انسخ **User UID** ← Realtime Database ← Data ← أضف
+   `admins` ← `<UID>` = `true`. هذا يجعل الحساب مطوّراً (إضافة سيرفرات، الجسر، منع المتكلمين).
+
+### جسر أترنوس
+زر الشبكة (hub) يظهر للمطوّر في الشاشة الرئيسية. افتحه، سجّل دخولك إلى أترنوس داخل النافذة، ثم فعّل «تشغيل».
+الأوامر التي يرسلها المستخدمون تُنفَّذ بالضغط على أزرار الموقع نفسه، والحالة تُنشر للجميع.
+يجب أن يبقى التطبيق مفتوحاً على جهاز المطوّر. محدِّدات عناصر الموقع في `AternosBridge` قد تحتاج ضبطاً.
+
+### الصلاحيات
+عند «العب الآن»: الظهور فوق التطبيقات الأخرى + المايك.
+
+---
+
 ## Included
 - Arabic login screen and display-name field.
 - Shared member password / administrator password are validated by the backend.
