@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 2) أو غيّر القيمة الافتراضية هنا مباشرة.
 class FbConfig {
   static const apiKey = String.fromEnvironment('FIREBASE_API_KEY', defaultValue: 'PUT_YOUR_WEB_API_KEY_HERE');
-  static const dbUrl = String.fromEnvironment('FIREBASE_DB_URL', defaultValue: 'https://slaw-3a991-default-rtdb.firebaseio.com');
+  static const dbUrl = String.fromEnvironment('FIREBASE_DB_URL', defaultValue: 'https://slaw-3a991-default-rtdb.europe-west1.firebasedatabase.app');
   static bool get ready => !apiKey.startsWith('PUT_');
 }
 
