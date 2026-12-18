@@ -11,6 +11,8 @@ jobs:
 
     env:
       API_URL: ${{ secrets.API_BASE_URL }}
+      FB_KEY: ${{ secrets.FIREBASE_API_KEY }}
+      FB_DB: ${{ secrets.FIREBASE_DB_URL }}
 
     steps:
       - uses: actions/checkout@v4
@@ -98,6 +100,33 @@ jobs:
           grep -q 'android.permission.INTERNET' "$M" || \
             sed -i '0,/<application/s//<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' "$M"
           sed -i 's/android:label="[^"]*"/android:label="SERVERS MB"/' "$M"
+          python3 - <<'PY'
+          import re
+          m = 'android/app/src/main/AndroidManifest.xml'
+          t = open(m, encoding='utf-8').read()
+          if 'xmlns:tools' not in t:
+              t = t.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
+          perms = ['RECORD_AUDIO', 'SYSTEM_ALERT_WINDOW', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE',
+                   'FOREGROUND_SERVICE_SPECIAL_USE', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS', 'WAKE_LOCK']
+          add = ''.join('<uses-permission android:name="android.permission.%s"/>\n    ' % p for p in perms if ('permission.%s"' % p) not in t)
+          t = t.replace('<application', add + '<application', 1)
+          if 'OverlayService' not in t:
+              svc = ('<service android:name="flutter.overlay.window.flutter_overlay_window.OverlayService" '
+                     'android:exported="false" android:foregroundServiceType="specialUse|microphone" '
+                     'tools:replace="android:foregroundServiceType">'
+                     '<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="chat_overlay"/>'
+                     '</service>\n    ')
+              t = t.replace('</application>', svc + '</application>', 1)
+          open(m, 'w', encoding='utf-8').write(t)
+          for f in ('android/app/build.gradle', 'android/app/build.gradle.kts'):
+              try:
+                  g = open(f, encoding='utf-8').read()
+              except FileNotFoundError:
+                  continue
+              g = re.sub(r'minSdk(Version)?(\s*=\s*|\s+)(flutter\.minSdkVersion|\d+)', lambda x: 'minSdk%s%s24' % (x.group(1) or '', x.group(2)), g)
+              open(f, 'w', encoding='utf-8').write(g)
+          print(open(m, encoding='utf-8').read())
+          PY
 
       - name: Force compileSdk 36 for all Android modules
         run: |
@@ -128,7 +157,10 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: |
           flutter pub get
-          flutter build apk --release --dart-define=API_BASE_URL="$API_URL"
+          ARGS=(--dart-define=API_BASE_URL="$API_URL")
+          if [ -n "$FB_KEY" ]; then ARGS+=(--dart-define=FIREBASE_API_KEY="$FB_KEY"); fi
+          if [ -n "$FB_DB" ]; then ARGS+=(--dart-define=FIREBASE_DB_URL="$FB_DB"); fi
+          flutter build apk --release "${ARGS[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
