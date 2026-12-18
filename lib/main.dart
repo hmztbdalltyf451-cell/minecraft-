@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -29,6 +30,22 @@ class Api {
     final raw = await streamed.stream.bytesToString();
     final data = raw.isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
     if (streamed.statusCode >= 400) throw Exception(data['error'] ?? 'حدث خطأ في الاتصال');
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> upload(String path, Stream<List<int>> stream, int length, String filename) async {
+    final req = http.StreamedRequest('POST', Uri.parse('$baseUrl$path'));
+    req.headers.addAll({
+      'Content-Type': 'application/octet-stream',
+      'Authorization': 'Bearer $token',
+      'x-filename': Uri.encodeComponent(filename),
+    });
+    req.contentLength = length;
+    stream.listen(req.sink.add, onDone: req.sink.close, onError: (Object e) => req.sink.close(), cancelOnError: true);
+    final streamed = await req.send();
+    final raw = await streamed.stream.bytesToString();
+    final data = raw.isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
+    if (streamed.statusCode >= 400) throw Exception(data['error'] ?? 'فشل رفع الملف');
     return data;
   }
 }
@@ -66,10 +83,41 @@ int serverImgIndex(Map s) {
   return h % 5 + 1;
 }
 
-bool isOnline(Map s) {
-  final st = '${s['status']}'.toLowerCase();
-  return st == 'running' || st == 'online' || st == 'started';
+bool isOnline(Map s) => '${s['status']}' == 'running';
+
+bool isBusyState(Map s) {
+  final st = '${s['status']}';
+  return st == 'starting' || st == 'installing' || st == 'stopping';
 }
+
+String statusLabel(Map s) {
+  switch ('${s['status']}') {
+    case 'running':
+      return 'شغّال';
+    case 'starting':
+      return 'يبدأ...';
+    case 'installing':
+      return 'يُثبَّت...';
+    case 'stopping':
+      return 'يُغلق...';
+    case 'node_offline':
+      return 'المنصة لا تستجيب';
+    case 'awaiting_node':
+      return 'بانتظار منصة';
+    case 'error':
+      return 'خطأ';
+    default:
+      return 'مطفي';
+  }
+}
+
+String genToken() {
+  final r = math.Random.secure();
+  const c = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  return List.generate(32, (_) => c[r.nextInt(c.length)]).join();
+}
+
+String errText(Object e) => e.toString().replaceFirst('Exception: ', '');
 
 void notReady(BuildContext context) {
   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -508,10 +556,12 @@ class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin
 
 class StatusChip extends StatelessWidget {
   final bool on;
-  const StatusChip({super.key, required this.on});
+  final bool busy;
+  final String? label;
+  const StatusChip({super.key, required this.on, this.busy = false, this.label});
   @override
   Widget build(BuildContext context) {
-    final c = on ? green : const Color(0xFFFF5252);
+    final c = on ? green : (busy ? Colors.amberAccent : const Color(0xFFFF5252));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
@@ -524,7 +574,7 @@ class StatusChip extends StatelessWidget {
         children: [
           PulseDot(color: c),
           const SizedBox(width: 8),
-          Text(on ? 'شغّال' : 'مطفي', style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 13)),
+          Text(label ?? (on ? 'شغّال' : 'مطفي'), style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 13)),
         ],
       ),
     );
@@ -879,6 +929,7 @@ class _WelcomePageState extends State<WelcomePage> with SingleTickerProviderStat
 class ServerCard extends StatelessWidget {
   final Map s;
   final bool admin;
+  final bool busy;
   final VoidCallback onOpen;
   final VoidCallback onDelete;
   final VoidCallback onStart;
@@ -887,6 +938,7 @@ class ServerCard extends StatelessWidget {
     super.key,
     required this.s,
     required this.admin,
+    required this.busy,
     required this.onOpen,
     required this.onDelete,
     required this.onStart,
@@ -896,12 +948,16 @@ class ServerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = isOnline(s);
-    final edge = on ? green : const Color(0xFFFF5252);
-    final glow = on ? const Color(0x6600FF3C) : const Color(0x66FF3C3C);
+    final working = isBusyState(s);
+    final st = '${s['status']}';
+    final edge = on ? green : (working ? Colors.amberAccent : const Color(0xFFFF5252));
+    final glow = on ? const Color(0x6600FF3C) : (working ? const Color(0x66FFC107) : const Color(0x66FF3C3C));
     final top = on ? const Color(0x331B7A1B) : const Color(0x339B1C1C);
     final bottom = on ? const Color(0xEE0F3D0F) : const Color(0xEE501010);
     final online = '${s['players_online'] ?? 0}';
     final maxP = '${s['max_players'] ?? '-'}';
+    final canStart = !on && !working && st != 'awaiting_node';
+    final canStop = on || st == 'starting';
     return GestureDetector(
       onTap: () {
         Sfx.tap();
@@ -936,7 +992,7 @@ class ServerCard extends StatelessWidget {
                 right: 12,
                 child: Row(
                   children: [
-                    StatusChip(on: on),
+                    StatusChip(on: on, busy: working, label: statusLabel(s)),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -972,15 +1028,17 @@ class ServerCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'الإصدار: ${s['game_version'] ?? '-'}',
+                      'الإصدار: ${s['game_version'] ?? '-'} • المنصة: ${s['node_name'] ?? 'غير مربوط'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white70, fontSize: 13, shadows: [Shadow(color: Colors.black, blurRadius: 4)]),
                     ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        Expanded(child: PixButton(label: 'تشغيل', icon: Icons.play_arrow, height: 54, gem: 0, onTap: onStart)),
+                        Expanded(child: PixButton(label: 'تشغيل', icon: Icons.play_arrow, height: 54, busy: busy, onTap: canStart ? onStart : null)),
                         const SizedBox(width: 10),
-                        Expanded(child: PixButton(label: 'إيقاف', icon: Icons.stop, height: 54, danger: true, gem: 1, onTap: onStop)),
+                        Expanded(child: PixButton(label: 'إيقاف', icon: Icons.stop, height: 54, danger: true, gem: 1, onTap: canStop && !busy ? onStop : null)),
                         if (admin) ...[
                           const SizedBox(width: 10),
                           GlassBtn(icon: Icons.delete_outline, onTap: onDelete, size: 48),
@@ -1000,25 +1058,154 @@ class ServerCard extends StatelessWidget {
 
 // ---------- Server details ----------
 
-class ServerDetailsPage extends StatelessWidget {
+class ServerDetailsPage extends StatefulWidget {
   final Map server;
   const ServerDetailsPage({super.key, required this.server});
+  @override
+  State<ServerDetailsPage> createState() => _ServerDetailsPageState();
+}
 
+class _ServerDetailsPageState extends State<ServerDetailsPage> {
+  late Map server = widget.server;
+  Timer? _t;
+  bool busy = false;
+  String info = '';
+
+  bool get admin => Api.user?['role'] == 'admin';
+  bool get canControl => admin || '${server['created_by']}' == '${Api.user?['id']}';
   String get address => (server['host'] ?? '').toString();
   String get port => (server['port'] ?? '').toString();
   String get displayAddress => address.isEmpty ? 'لم يُحدد بعد' : address;
   String get displayPort => port.isEmpty ? 'لم يُحدد بعد' : port;
+  String get id => '${server['id']}';
 
-  Future<void> copyText(BuildContext context, String value) async {
-    await Clipboard.setData(ClipboardData(text: value));
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم النسخ')));
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 6), (_) => refresh());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  void toast(String m) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Future<void> refresh() async {
+    try {
+      final r = await Api.call('/api/servers');
+      for (final x in (r['servers'] as List)) {
+        if ('${x['id']}' == id && mounted) setState(() => server = x as Map);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> act(String what) async {
+    setState(() => busy = true);
+    try {
+      await Api.call('/api/servers/$id/$what', method: 'POST');
+      await refresh();
+    } catch (e) {
+      toast(errText(e));
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> uploadWorld() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.any, withReadStream: true);
+    if (result == null || result.files.isEmpty) return;
+    final f = result.files.single;
+    final lower = f.name.toLowerCase();
+    if (!(lower.endsWith('.mcworld') || lower.endsWith('.zip'))) {
+      toast('اختر ملف عالم بصيغة .mcworld أو .zip');
+      return;
+    }
+    if (f.readStream == null) {
+      toast('تعذر قراءة الملف.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      info = 'جارٍ رفع ${f.name} ...';
+    });
+    try {
+      await Api.upload('/api/servers/$id/world', f.readStream!, f.size, f.name);
+      toast('تم رفع العالم وتجهيزه. يمكنك التشغيل الآن.');
+      await refresh();
+    } catch (e) {
+      toast(errText(e));
+    }
+    if (mounted) {
+      setState(() {
+        busy = false;
+        info = '';
+      });
     }
   }
 
-  Future<void> play(BuildContext context) async {
+  Future<void> showLogs() async {
+    try {
+      final r = await Api.call('/api/servers/$id/logs');
+      final lines = (r['logs'] as List).join('\n');
+      if (!mounted) return;
+      await showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          backgroundColor: panel,
+          title: const Text('سجل السيرفر'),
+          content: SingleChildScrollView(child: SelectableText(lines.isEmpty ? 'لا يوجد سجل بعد.' : lines, style: const TextStyle(fontSize: 11))),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
+        ),
+      );
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
+  Future<void> assignNode() async {
+    try {
+      final r = await Api.call('/api/nodes');
+      final nodes = r['nodes'] as List;
+      if (!mounted) return;
+      if (nodes.isEmpty) {
+        toast('لا توجد منصات. أضف منصة من صفحة المنصات أولاً.');
+        return;
+      }
+      final picked = await showDialog<dynamic>(
+        context: context,
+        builder: (_) => SimpleDialog(
+          backgroundColor: panel,
+          title: const Text('اختر المنصة'),
+          children: [
+            for (final n in nodes)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, n['id']),
+                child: Text('${n['name']}  •  ${n['last_ok'] == true ? 'متصلة' : 'غير متصلة'}${n['server_name'] != null ? '  •  مستخدمة' : ''}'),
+              ),
+          ],
+        ),
+      );
+      if (picked == null) return;
+      await Api.call('/api/servers/$id/assign', method: 'POST', body: {'nodeId': picked});
+      await refresh();
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
+  Future<void> copyText(String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    toast('تم النسخ');
+  }
+
+  Future<void> play() async {
     if (address.isEmpty || port.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('عنوان IP والمنفذ سيظهران بعد إعداد وتشغيل السيرفر.')));
+      toast('عنوان IP والمنفذ سيظهران بعد تشغيل السيرفر.');
       return;
     }
     // Minecraft Bedrock Android external-server URI; device/game support varies.
@@ -1026,7 +1213,7 @@ class ServerDetailsPage extends StatelessWidget {
     final endpoint = Uri.encodeComponent('$address:$port');
     final uri = Uri.parse('minecraft://?addExternalServer=$title|$endpoint');
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
+    if (!ok && mounted) {
       await showDialog(
         context: context,
         builder: (_) => AlertDialog(
@@ -1039,7 +1226,7 @@ class ServerDetailsPage extends StatelessWidget {
     }
   }
 
-  Widget _dataRow(BuildContext context, String label, String value) => Container(
+  Widget _dataRow(String label, String value) => Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: glassBox(r: 16),
@@ -1054,7 +1241,7 @@ class ServerDetailsPage extends StatelessWidget {
                 ],
               ),
             ),
-            GlassBtn(icon: Icons.copy, size: 38, onTap: () => copyText(context, value)),
+            GlassBtn(icon: Icons.copy, size: 38, onTap: () => copyText(value)),
           ],
         ),
       );
@@ -1062,7 +1249,13 @@ class ServerDetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = isOnline(server);
+    final working = isBusyState(server);
+    final st = '${server['status']}';
     final topPad = MediaQuery.of(context).padding.top;
+    final needsWorld = server['server_type'] == 'world_import' && server['world_uploaded'] != true;
+    final canStart = !on && !working && st != 'awaiting_node' && !busy;
+    final canStop = (on || st == 'starting') && !busy;
+    final err = '${server['last_error'] ?? ''}';
     return MbShell(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -1097,7 +1290,7 @@ class ServerDetailsPage extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        StatusChip(on: on),
+                        StatusChip(on: on, busy: working, label: statusLabel(server)),
                         const SizedBox(height: 8),
                         Text(
                           server['name']?.toString() ?? 'السيرفر',
@@ -1118,36 +1311,55 @@ class ServerDetailsPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('بيانات إدخال السيرفر في Minecraft', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                  if (err.isNotEmpty && err != 'null')
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: glassBox(r: 14, border: const Color(0xFFFF5252)),
+                      child: Text(err, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                    ),
+                  if (needsWorld)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: glassBox(r: 14, border: Colors.amberAccent),
+                      child: const Text('هذا السيرفر يعمل بعالم مستورد. ارفع ملف العالم (.mcworld) أولاً، ثم شغّل السيرفر.', style: TextStyle(color: Colors.amberAccent, fontSize: 13)),
+                    ),
+                  if (info.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(info, style: const TextStyle(color: green))),
+                  const Text('بيانات الدخول إلى السيرفر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
                   const SizedBox(height: 10),
-                  _dataRow(context, 'اسم السيرفر', server['name']?.toString() ?? ''),
-                  _dataRow(context, 'عنوان IP / Host', displayAddress),
-                  _dataRow(context, 'المنفذ / Port', displayPort),
-                  _dataRow(context, 'إصدار اللعبة', server['game_version']?.toString() ?? 'غير محدد'),
-                  _dataRow(context, 'الحد الأقصى للاعبين', server['max_players']?.toString() ?? 'غير محدد'),
-                  _dataRow(context, 'نوع السيرفر', server['server_type'] == 'world_import' ? 'عالم مستورد' : 'عالم جديد'),
+                  _dataRow('اسم السيرفر', server['name']?.toString() ?? ''),
+                  _dataRow('عنوان IP', displayAddress),
+                  _dataRow('المنفذ (UDP)', displayPort),
+                  _dataRow('إصدار اللعبة', '${server['game_version'] ?? 'غير محدد'}'),
+                  _dataRow('المنصة', '${server['node_name'] ?? 'غير مربوط'}'),
+                  _dataRow('اللاعبون', '${server['players_online'] ?? 0} / ${server['max_players'] ?? '-'}'),
                   const SizedBox(height: 14),
-                  PixButton(label: 'العب مباشرة', icon: Icons.sports_esports, height: 68, gem: 2, onTap: () => play(context)),
+                  PixButton(label: 'العب مباشرة', icon: Icons.sports_esports, height: 68, gem: 2, onTap: on ? play : null),
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      Expanded(child: PixButton(label: 'تشغيل', icon: Icons.play_arrow, height: 60, onTap: () => notReady(context))),
+                      Expanded(child: PixButton(label: 'تشغيل', icon: Icons.play_arrow, height: 60, busy: busy, onTap: canControl && canStart ? () => act('start') : null)),
                       const SizedBox(width: 12),
-                      Expanded(child: PixButton(label: 'إيقاف', icon: Icons.stop, height: 60, danger: true, gem: 1, onTap: () => notReady(context))),
+                      Expanded(child: PixButton(label: 'إيقاف', icon: Icons.stop, height: 60, danger: true, gem: 1, onTap: canControl && canStop ? () => act('stop') : null)),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  PixButton(
-                    label: 'نسخ بيانات الاتصال',
-                    icon: Icons.copy,
-                    height: 54,
-                    gem: 3,
-                    onTap: () => copyText(context, '${server['name']}\n$displayAddress\n$displayPort'),
-                  ),
+                  if (canControl) ...[
+                    const SizedBox(height: 14),
+                    PixButton(label: 'رفع عالم (.mcworld)', icon: Icons.upload_file, height: 56, gem: 3, onTap: (on || working || busy) ? null : uploadWorld),
+                    const SizedBox(height: 12),
+                    PixButton(label: 'سجل السيرفر', icon: Icons.terminal, height: 52, gem: 1, onTap: showLogs),
+                  ],
+                  if (admin) ...[
+                    const SizedBox(height: 12),
+                    PixButton(label: 'ربط بمنصة', icon: Icons.dns, height: 52, gem: 2, onTap: assignNode),
+                  ],
+                  const SizedBox(height: 12),
+                  PixButton(label: 'نسخ بيانات الاتصال', icon: Icons.copy, height: 52, gem: 3, onTap: () => copyText('${server['name']}\n$displayAddress\n$displayPort')),
                   const Padding(
                     padding: EdgeInsets.only(top: 12, bottom: 30),
                     child: Text(
-                      'قد لا تعمل وصلة الفتح المباشر على كل إصدارات Minecraft أو أجهزة Android. عند تعذرها استخدم الاسم وعنوان IP والمنفذ يدوياً.',
+                      'العنوان والمنفذ يظهران بعد أول تشغيل. أول تشغيل قد يستغرق عدة دقائق لأن المنصة تحمّل سيرفر Bedrock. ضع في ماين كرافت العنوان والمنفذ يدوياً إذا لم تعمل وصلة الفتح المباشر.',
                       style: TextStyle(color: Colors.white54, fontSize: 12),
                     ),
                   ),
@@ -1159,6 +1371,239 @@ class ServerDetailsPage extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------- Platforms (nodes) ----------
+
+class NodesPage extends StatefulWidget {
+  const NodesPage({super.key});
+  @override
+  State<NodesPage> createState() => _NodesPageState();
+}
+
+class _NodesPageState extends State<NodesPage> {
+  List nodes = [];
+  bool loading = true;
+  String error = '';
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+    _t = Timer.periodic(const Duration(seconds: 10), (_) => load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  void toast(String m) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Future<void> load({bool silent = false}) async {
+    if (!silent) setState(() => loading = true);
+    try {
+      final r = await Api.call('/api/nodes');
+      nodes = r['nodes'] ?? [];
+      error = '';
+    } catch (e) {
+      error = errText(e);
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> check(dynamic n) async {
+    try {
+      final r = await Api.call('/api/nodes/${n['id']}/check', method: 'POST');
+      final c = r['check'];
+      toast(c['reachable'] == true ? 'المنصة تعمل.' : 'المنصة لا تستجيب: ${c['error']}');
+      await load(silent: true);
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
+  Future<void> remove(dynamic n) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('حذف المنصة؟'),
+        content: Text('سيُفصل السيرفر المرتبط بـ ${n['name']} عنها. لا يُحذف شيء من المنصة نفسها.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await Api.call('/api/nodes/${n['id']}', method: 'DELETE');
+      await load(silent: true);
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
+  Future<void> addNode() async {
+    final name = TextEditingController();
+    final url = TextEditingController();
+    final token = TextEditingController(text: genToken());
+    final port = TextEditingController();
+    bool local = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setS) => AlertDialog(
+          backgroundColor: panel,
+          title: const Text('إضافة منصة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم المنصة (مثل: منصة 2)')),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('هذه المنصة نفسها (الخادم الرئيسي)', style: TextStyle(fontSize: 14)),
+                  value: local,
+                  onChanged: (v) => setS(() => local = v),
+                ),
+                if (!local) ...[
+                  TextField(controller: url, decoration: const InputDecoration(labelText: 'رابط المنصة https://...')),
+                  TextField(controller: token, decoration: const InputDecoration(labelText: 'رمز المنصة AGENT_TOKEN')),
+                  TextField(controller: port, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'منفذ المنصة PORT (من Bot-Hosting)')),
+                  const SizedBox(height: 8),
+                  const Text('على المنصة الجديدة ضع هذه المتغيرات في تبويب البيئة، ثم ارفع ملفات الخادم:', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: 'AGENT_TOKEN=${token.text}\nPORT=${port.text}'));
+                      toast('تم نسخ المتغيرات');
+                    },
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('نسخ المتغيرات'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('إضافة')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await Api.call('/api/nodes', method: 'POST', body: {
+        'name': name.text,
+        'url': local ? 'local' : url.text,
+        'token': token.text,
+      });
+      final c = r['check'];
+      toast(c['reachable'] == true ? 'أُضيفت المنصة وهي تعمل.' : 'أُضيفت، لكنها لا تستجيب: ${c['error']}');
+      await load(silent: true);
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
+  Widget _nodeCard(dynamic n) {
+    final ok = n['last_ok'] == true;
+    final status = n['status'];
+    final checks = status is Map && status['checks'] is List ? status['checks'] as List : [];
+    final col = ok ? green : const Color(0xFFFF5252);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: glassBox(r: 18, border: col),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('${n['name']}', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900))),
+              StatusChip(on: ok, label: ok ? 'متصلة' : 'لا تستجيب'),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(n['url'] == 'local' ? 'المنصة الرئيسية (محلية)' : '${n['url']}', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+          Text(n['server_name'] != null ? 'السيرفر: ${n['server_name']}' : 'لا يوجد سيرفر مرتبط', style: const TextStyle(color: Colors.white70, fontSize: 13)),
+          if (!ok && '${n['last_error'] ?? ''}'.isNotEmpty && '${n['last_error']}' != 'null')
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${n['last_error']}', style: const TextStyle(color: Colors.redAccent, fontSize: 13))),
+          if (ok && status is Map)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'الحالة: ${status['state']}  •  الرام: ${status['rssMB']}/${status['memLimitMB']} MB  •  المساحة الحرة: ${status['diskFreeMB']} MB  •  IP: ${status['publicIp'] ?? '-'}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
+          const SizedBox(height: 8),
+          for (final c in checks)
+            Row(
+              children: [
+                Icon(c['ok'] == true ? Icons.check_circle : Icons.cancel, size: 16, color: c['ok'] == true ? green : Colors.redAccent),
+                const SizedBox(width: 8),
+                Expanded(child: Text('${c['label']}', style: const TextStyle(fontSize: 13))),
+              ],
+            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              GlassBtn(icon: Icons.refresh, onTap: () => check(n)),
+              const SizedBox(width: 10),
+              GlassBtn(icon: Icons.delete_outline, onTap: () => remove(n)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => MbShell(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          floatingActionButton: SizedBox(
+            width: 210,
+            child: PixButton(label: 'إضافة منصة', icon: Icons.add, height: 60, gem: 2, onTap: () => addNode()),
+          ),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+              children: [
+                Row(
+                  children: [
+                    GlassBtn(icon: Icons.arrow_forward, onTap: () => Navigator.pop(context)),
+                    const SizedBox(width: 12),
+                    const Text('المنصات', style: TextStyle(color: green, fontSize: 24, fontWeight: FontWeight.w900)),
+                    const Spacer(),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text('كل منصة تشغّل سيرفراً واحداً. الخادم يفحصها كل ٣٠ ثانية.', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                const SizedBox(height: 14),
+                if (error.isNotEmpty) Text(error, style: const TextStyle(color: Colors.redAccent)),
+                if (loading) const LinearProgressIndicator(color: green),
+                if (nodes.isEmpty && !loading)
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: glassBox(r: 18),
+                    child: const Text('لا توجد منصات. أضف المنصة الحالية أولاً بزر «إضافة منصة»، ثم فعّل «هذه المنصة نفسها».', textAlign: TextAlign.center),
+                  ),
+                for (final n in nodes) _nodeCard(n),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 // ---------- Dashboard ----------
@@ -1175,11 +1620,32 @@ class _DashboardPageState extends State<DashboardPage> {
   List requests = [];
   bool loading = true;
   String error = '';
+  Timer? _poll;
+  final Set<String> busyIds = {};
 
   @override
   void initState() {
     super.initState();
     load();
+    _poll = Timer.periodic(const Duration(seconds: 8), (_) => load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> control(Map s, String what) async {
+    final id = '${s['id']}';
+    setState(() => busyIds.add(id));
+    try {
+      await Api.call('/api/servers/$id/$what', method: 'POST');
+      await load(silent: true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errText(e))));
+    }
+    if (mounted) setState(() => busyIds.remove(id));
   }
 
   Future<void> toggleMusic() async {
@@ -1194,8 +1660,8 @@ class _DashboardPageState extends State<DashboardPage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> load() async {
-    setState(() => loading = true);
+  Future<void> load({bool silent = false}) async {
+    if (!silent) setState(() => loading = true);
     try {
       final s = await Api.call('/api/servers');
       final r = await Api.call('/api/server-requests');
@@ -1203,7 +1669,7 @@ class _DashboardPageState extends State<DashboardPage> {
       requests = r['requests'] ?? [];
       error = '';
     } catch (e) {
-      error = e.toString().replaceFirst('Exception: ', '');
+      error = errText(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -1280,7 +1746,7 @@ class _DashboardPageState extends State<DashboardPage> {
         });
         await load();
       } catch (e) {
-        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => error = errText(e));
       }
     }
   }
@@ -1290,7 +1756,7 @@ class _DashboardPageState extends State<DashboardPage> {
       await Api.call('/api/server-requests/${req['id']}/review', method: 'POST', body: {'action': action});
       await load();
     } catch (e) {
-      setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => error = errText(e));
     }
   }
 
@@ -1312,7 +1778,7 @@ class _DashboardPageState extends State<DashboardPage> {
         await Api.call('/api/servers/${s['id']}', method: 'DELETE');
         await load();
       } catch (e) {
-        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => error = errText(e));
       }
     }
   }
@@ -1330,10 +1796,11 @@ class _DashboardPageState extends State<DashboardPage> {
       child: ServerCard(
         s: s,
         admin: admin,
+        busy: busyIds.contains('${s['id']}'),
         onOpen: () => Navigator.push(context, fadeRoute(ServerDetailsPage(server: s))),
         onDelete: () => deleteServer(s),
-        onStart: () => notReady(context),
-        onStop: () => notReady(context),
+        onStart: () => control(s, 'start'),
+        onStop: () => control(s, 'stop'),
       ),
     );
   }
@@ -1409,6 +1876,10 @@ class _DashboardPageState extends State<DashboardPage> {
                     GlassBtn(icon: Sfx.musicMuted ? Icons.music_off : Icons.music_note, onTap: toggleMusic),
                     const SizedBox(width: 8),
                     GlassBtn(icon: Icons.refresh, onTap: () => load()),
+                    if (admin) ...[
+                      const SizedBox(width: 8),
+                      GlassBtn(icon: Icons.dns, onTap: () => Navigator.push(context, fadeRoute(const NodesPage()))),
+                    ],
                     const Spacer(),
                   ],
                 ),
@@ -1460,7 +1931,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 for (final r in requests) _requestItem(r, admin),
                 const SizedBox(height: 20),
                 const Text(
-                  'ملاحظة: التشغيل والإيقاف الفعلي للسيرفرات سيُربط في المرحلة القادمة.',
+                  'السيرفر يعمل على منصة مرتبطة به. أول تشغيل قد يأخذ عدة دقائق للتحميل.',
                   style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
               ],
