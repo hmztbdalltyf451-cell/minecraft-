@@ -8,6 +8,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'chat/overlay.dart';
+import 'fb/fb.dart';
+import 'fb/media.dart';
+import 'screens/aternos.dart';
+import 'screens/auth.dart';
+import 'screens/social.dart';
 
 const green = Color(0xFF8BFF35);
 const bg = Color(0xFF080B10);
@@ -15,6 +21,13 @@ const panel = Color(0xFF141923);
 const gemFiles = ['diamond', 'emerald', 'iron', 'gold'];
 
 void main() => runApp(const ServersMbApp());
+
+/// نقطة دخول اللوحة العائمة فوق اللعبة (flutter_overlay_window).
+@pragma('vm:entry-point')
+void overlayMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const OverlayApp());
+}
 
 class Api {
   // Backend URL comes from the API_BASE_URL build variable (GitHub Secret).
@@ -636,7 +649,7 @@ class _ServersMbAppState extends State<ServersMbApp> with WidgetsBindingObserver
           textDirection: TextDirection.rtl,
           child: child ?? const SizedBox(),
         ),
-        home: LoginPage(music: music),
+        home: BootPage(music: music),
       );
 }
 
@@ -825,8 +838,8 @@ class _WelcomePageState extends State<WelcomePage> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    final admin = Api.user?['role'] == 'admin';
-    final who = admin ? 'أبو عدي' : '${Api.user?['name'] ?? ''}';
+    final admin = Fb.isAdmin || Api.user?['role'] == 'admin';
+    final who = admin ? 'أبو عدي' : (Fb.name.isNotEmpty ? Fb.name : '${Api.user?['name'] ?? ''}');
     return MbShell(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1623,17 +1636,57 @@ class _DashboardPageState extends State<DashboardPage> {
   Timer? _poll;
   final Set<String> busyIds = {};
 
+  int _lastInv = 0;
+
+  void _rf() {
+    if (mounted) setState(() {});
+  }
+
+  void _notifChanged() {
+    final n = Notifs.I.invites.length;
+    if (n > _lastInv && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('وصلتك دعوة جديدة إلى سيرفر 🎮')));
+    }
+    _lastInv = n;
+    _rf();
+  }
+
   @override
   void initState() {
     super.initState();
+    AtData.I.start();
+    Notifs.I.start();
+    _lastInv = Notifs.I.invites.length;
+    AtData.I.addListener(_rf);
+    Notifs.I.addListener(_notifChanged);
     load();
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => load(silent: true));
   }
 
   @override
   void dispose() {
+    AtData.I.removeListener(_rf);
+    Notifs.I.removeListener(_notifChanged);
     _poll?.cancel();
     super.dispose();
+  }
+
+  Future<void> addMenu() async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: panel,
+      builder: (_) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.cloud, color: green), title: const Text('إنشاء سيرفر Aternos'), onTap: () => Navigator.pop(context, 'at')),
+          ListTile(leading: const Icon(Icons.add_box, color: green), title: const Text('طلب سيرفر (النظام القديم)'), onTap: () => Navigator.pop(context, 'old')),
+        ]),
+      ),
+    );
+    if (pick == 'at') {
+      await showAtServerDialog(context);
+    } else if (pick == 'old') {
+      await createRequest();
+    }
   }
 
   Future<void> control(Map s, String what) async {
@@ -1661,6 +1714,10 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> load({bool silent = false}) async {
+    if (Api.token == null) {
+      if (mounted) setState(() => loading = false);
+      return;
+    }
     if (!silent) setState(() => loading = true);
     try {
       final s = await Api.call('/api/servers');
@@ -1835,109 +1892,143 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  Widget _bell() {
+    final n = Notifs.I.count;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        GlassBtn(icon: Icons.notifications, onTap: () => Navigator.push(context, fadeRoute(const NotificationsPage()))),
+        if (n > 0)
+          Positioned(
+            top: -4,
+            right: -4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white, width: 1.5)),
+              child: Text('$n', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final admin = Api.user?['role'] == 'admin';
+    final legacy = Api.token != null;
+    final at = AtData.I.list;
     return MbShell(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        floatingActionButton: SizedBox(
-          width: 200,
-          child: PixButton(label: 'طلب سيرفر', icon: Icons.add, height: 60, gem: 1, onTap: () => createRequest()),
-        ),
-        body: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: load,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
-              children: [
-                Row(
+      child: Stack(
+        children: [
+          Scaffold(
+            backgroundColor: Colors.transparent,
+            floatingActionButton: Fb.isAdmin
+                ? SizedBox(width: 200, child: PixButton(label: 'إضافة سيرفر', icon: Icons.add, height: 60, gem: 1, onTap: addMenu))
+                : (legacy ? SizedBox(width: 200, child: PixButton(label: 'طلب سيرفر', icon: Icons.add, height: 60, gem: 1, onTap: () => createRequest())) : null),
+            body: SafeArea(
+              child: RefreshIndicator(
+                onRefresh: load,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.asset(
-                        'assets/images/app_icon.jpg',
-                        width: 42,
-                        height: 42,
-                        errorBuilder: (a, b, c) => const Icon(Icons.grass, color: green, size: 36),
+                    Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset('assets/images/app_icon.jpg', width: 42, height: 42, errorBuilder: (a, b, c) => const Icon(Icons.grass, color: green, size: 36)),
+                        ),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'SERVERS MB',
+                          style: TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 22, shadows: [Shadow(color: Color(0x888BFF35), blurRadius: 12)]),
+                        ),
+                        const Spacer(),
+                        GlassBtn(icon: Sfx.musicMuted ? Icons.music_off : Icons.music_note, onTap: toggleMusic),
+                        const SizedBox(width: 8),
+                        GlassBtn(icon: Icons.refresh, onTap: () => load()),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        _bell(),
+                        const SizedBox(width: 8),
+                        GlassBtn(icon: Icons.group, onTap: () => Navigator.push(context, fadeRoute(const FriendsPage()))),
+                        const SizedBox(width: 8),
+                        GlassBtn(icon: Icons.account_circle, onTap: () => Navigator.push(context, fadeRoute(ProfilePage(music: widget.music)))),
+                        if (admin) ...[
+                          const SizedBox(width: 8),
+                          GlassBtn(icon: Icons.dns, onTap: () => Navigator.push(context, fadeRoute(const NodesPage()))),
+                        ],
+                        if (Fb.isAdmin) ...[
+                          const SizedBox(width: 8),
+                          GlassBtn(icon: Icons.hub, onTap: () => AternosBridge.I.toggleExpanded()),
+                        ],
+                        const Spacer(),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: glassBox(r: 20),
+                      child: Row(
+                        children: [
+                          Avatar(Fb.uid, size: 52),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('أهلاً ${Fb.name.isNotEmpty ? Fb.name : (Api.user?['name'] ?? '')}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                                const SizedBox(height: 4),
+                                Text('الصلاحية: ${(Fb.isAdmin || admin) ? 'مطوّر' : 'عضو'}  •  ID: ${Fb.handle}', style: const TextStyle(color: green, fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    const Text(
-                      'SERVERS MB',
-                      style: TextStyle(
-                        color: green,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 22,
-                        shadows: [Shadow(color: Color(0x888BFF35), blurRadius: 12)],
+                    if (error.isNotEmpty) Padding(padding: const EdgeInsets.all(8), child: Text(error, style: const TextStyle(color: Colors.redAccent))),
+                    if (loading) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(color: green)),
+                    const SizedBox(height: 18),
+                    const Text('سيرفرات Aternos', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 10),
+                    if (at.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(22),
+                        decoration: glassBox(r: 18),
+                        child: Text(AtData.I.loaded ? (Fb.isAdmin ? 'لا توجد سيرفرات. أضف أول سيرفر من زر «إضافة سيرفر».' : 'لا توجد سيرفرات بعد.') : 'جارٍ التحميل...', textAlign: TextAlign.center),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    GlassBtn(icon: Sfx.musicMuted ? Icons.music_off : Icons.music_note, onTap: toggleMusic),
-                    const SizedBox(width: 8),
-                    GlassBtn(icon: Icons.refresh, onTap: () => load()),
-                    if (admin) ...[
-                      const SizedBox(width: 8),
-                      GlassBtn(icon: Icons.dns, onTap: () => Navigator.push(context, fadeRoute(const NodesPage()))),
+                    for (final e in at) AtServerCard(key: ValueKey(e.key), sid: e.key, s: e.value),
+                    if (legacy) ...[
+                      const SizedBox(height: 8),
+                      const Text('السيرفرات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 10),
+                      if (servers.isEmpty && !loading)
+                        Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: glassBox(r: 18),
+                          child: const Text('لا توجد سيرفرات بعد. اطلب سيرفرك الأول من الزر بالأسفل.', textAlign: TextAlign.center),
+                        ),
+                      for (var i = 0; i < servers.length; i++) _serverItem(i, admin),
+                      const SizedBox(height: 8),
+                      const Text('طلبات الإنشاء', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 10),
+                      if (requests.isEmpty) const Text('لا توجد طلبات.', style: TextStyle(color: Colors.white70)),
+                      for (final r in requests) _requestItem(r, admin),
+                      const SizedBox(height: 20),
+                      const Text(
+                        'السيرفر يعمل على منصة مرتبطة به. أول تشغيل قد يأخذ عدة دقائق للتحميل.',
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
                     ],
-                    const Spacer(),
                   ],
                 ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: glassBox(r: 20),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('أهلاً ${Api.user?['name'] ?? ''}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-                            const SizedBox(height: 4),
-                            Text('الصلاحية: ${admin ? 'مسؤول' : 'عضو'}', style: const TextStyle(color: green)),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0x33000000),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: green),
-                        ),
-                        child: Text('${servers.length}/5', style: const TextStyle(color: green, fontSize: 22, fontWeight: FontWeight.w900)),
-                      ),
-                    ],
-                  ),
-                ),
-                if (error.isNotEmpty)
-                  Padding(padding: const EdgeInsets.all(8), child: Text(error, style: const TextStyle(color: Colors.redAccent))),
-                if (loading) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(color: green)),
-                const SizedBox(height: 18),
-                const Text('السيرفرات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 10),
-                if (servers.isEmpty && !loading)
-                  Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: glassBox(r: 18),
-                    child: const Text('لا توجد سيرفرات بعد. اطلب سيرفرك الأول من الزر بالأسفل.', textAlign: TextAlign.center),
-                  ),
-                for (var i = 0; i < servers.length; i++) _serverItem(i, admin),
-                const SizedBox(height: 8),
-                const Text('طلبات الإنشاء', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 10),
-                if (requests.isEmpty) const Text('لا توجد طلبات.', style: TextStyle(color: Colors.white70)),
-                for (final r in requests) _requestItem(r, admin),
-                const SizedBox(height: 20),
-                const Text(
-                  'السيرفر يعمل على منصة مرتبطة به. أول تشغيل قد يأخذ عدة دقائق للتحميل.',
-                  style: TextStyle(color: Colors.white54, fontSize: 12),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
+          if (Fb.isAdmin) const AternosDock(),
+        ],
       ),
     );
   }
