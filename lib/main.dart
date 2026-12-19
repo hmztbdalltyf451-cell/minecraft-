@@ -1634,6 +1634,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool loading = true;
   String error = '';
   Timer? _poll;
+  Timer? _up;
   final Set<String> busyIds = {};
 
   int _lastInv = 0;
@@ -1656,16 +1657,19 @@ class _DashboardPageState extends State<DashboardPage> {
     super.initState();
     AtData.I.start();
     Notifs.I.start();
-    if (Fb.isAdmin) AternosBridge.I.touch();
     _lastInv = Notifs.I.invites.length;
     AtData.I.addListener(_rf);
     Notifs.I.addListener(_notifChanged);
     load();
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => load(silent: true));
+    _up = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _up?.cancel();
     AtData.I.removeListener(_rf);
     Notifs.I.removeListener(_notifChanged);
     _poll?.cancel();
@@ -1963,7 +1967,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         ],
                         if (Fb.isAdmin) ...[
                           const SizedBox(width: 8),
-                          GlassBtn(icon: Icons.hub, onTap: () => Navigator.push(context, fadeRoute(const AternosBridgePage()))),
+                          GlassBtn(icon: Icons.hub, onTap: () => Navigator.push(context, fadeRoute(const AternosWebPage()))),
                         ],
                         const Spacer(),
                       ],
