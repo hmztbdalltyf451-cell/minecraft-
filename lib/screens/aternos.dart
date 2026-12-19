@@ -11,10 +11,9 @@ import '../chat/overlay.dart';
 import '../fb/fb.dart';
 import '../fb/media.dart';
 import '../main.dart';
-import 'auth.dart';
 
 // =====================================================================
-//  بيانات السيرفرات + الحالة الحيّة
+//  بيانات السيرفرات + حالتها (يحدّدها المطوّر يدوياً)
 // =====================================================================
 class AtData extends ChangeNotifier {
   static final AtData I = AtData._();
@@ -40,7 +39,6 @@ class AtData extends ChangeNotifier {
 
   bool get loaded => servers?.loaded ?? false;
 
-  /// السيرفرات مرتبة حسب الإنشاء.
   List<MapEntry<String, Map<String, dynamic>>> get list {
     final m = servers?.map ?? {};
     final out = [for (final e in m.entries) MapEntry(e.key, asMap(e.value))];
@@ -50,33 +48,21 @@ class AtData extends ChangeNotifier {
 
   Map<String, dynamic> liveOf(String sid) => asMap(live?.map[sid]);
 
-  /// running | starting | stopping | stopped | unknown
-  String stateOf(String sid) {
-    final l = liveOf(sid);
-    if (l.isEmpty) return 'unknown';
-    if (Fb.nowMs() - asInt(l['ts']) > 4 * 60 * 1000) return 'unknown';
-    return '${l['state'] ?? 'unknown'}';
-  }
+  /// running | stopped
+  String stateOf(String sid) => liveOf(sid)['state'] == 'running' ? 'running' : 'stopped';
 
-  bool get bridgeOnline {
-    final b = asMap(live?.map['_bridge']);
-    return Fb.nowMs() - asInt(b['ts']) < 90 * 1000;
-  }
+  int sinceOf(String sid) => asInt(liveOf(sid)['since']);
 }
 
-String atLabel(String st) {
-  switch (st) {
-    case 'running':
-      return 'شغّال';
-    case 'starting':
-      return 'يبدأ...';
-    case 'stopping':
-      return 'يُغلق...';
-    case 'stopped':
-      return 'مطفي';
-    default:
-      return 'غير معروف';
-  }
+/// «منذ 12 دقيقة» لمدة التشغيل.
+String upFor(int since) {
+  if (since <= 0) return '';
+  final m = ((Fb.nowMs() - since) / 60000).floor();
+  if (m < 1) return 'منذ لحظات';
+  if (m < 60) return m == 1 ? 'منذ دقيقة' : 'منذ $m دقيقة';
+  final h = m ~/ 60;
+  final r = m % 60;
+  return r == 0 ? 'منذ $h ساعة' : 'منذ $h ساعة و$r دقيقة';
 }
 
 class AtImage extends StatelessWidget {
@@ -107,14 +93,10 @@ class AtServerCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final st = AtData.I.stateOf(sid);
-    final on = st == 'running';
-    final working = st == 'starting' || st == 'stopping' || st == 'unknown';
-    final edge = on ? green : (working ? Colors.amberAccent : const Color(0xFFFF5252));
-    final glow = on ? const Color(0x6600FF3C) : (working ? const Color(0x66FFC107) : const Color(0x66FF3C3C));
-    final live = AtData.I.liveOf(sid);
-    final online = live['online'] != null ? '${live['online']}' : '-';
-    final maxP = '${s['maxPlayers'] ?? live['max'] ?? '-'}';
+    final on = AtData.I.stateOf(sid) == 'running';
+    final edge = on ? green : const Color(0xFFFF5252);
+    final glow = on ? const Color(0x6600FF3C) : const Color(0x66FF3C3C);
+    final label = on ? 'شغّال • ${upFor(AtData.I.sinceOf(sid))}' : 'مطفي';
     return GestureDetector(
       onTap: () {
         Sfx.tap();
@@ -140,7 +122,7 @@ class AtServerCard extends StatelessWidget {
                 left: 12,
                 right: 12,
                 child: Row(children: [
-                  StatusChip(on: on, busy: working, label: atLabel(st)),
+                  StatusChip(on: on, label: label),
                   const Spacer(),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -148,7 +130,7 @@ class AtServerCard extends StatelessWidget {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.people, size: 16, color: Colors.white),
                       const SizedBox(width: 6),
-                      Text('$online / $maxP', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                      Text('${s['maxPlayers'] ?? '-'}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
                     ]),
                   ),
                 ]),
@@ -179,29 +161,65 @@ class AtServerCard extends StatelessWidget {
 }
 
 // =====================================================================
+//  فتح ماين كرافت وإضافة السيرفر
+// =====================================================================
+Uri? _mcUri(Map<String, dynamic> s) {
+  final host = '${s['host'] ?? ''}'.trim();
+  final port = '${s['port'] ?? ''}'.trim();
+  if (host.isEmpty || port.isEmpty) return null;
+  return Uri.parse('minecraft://?addExternalServer=${Uri.encodeComponent('${s['name']}')}|${Uri.encodeComponent('$host:$port')}');
+}
+
+Future<bool> _launch(Uri u) async {
+  try {
+    return await launchUrl(u, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يعمل كأن المستخدم ضغط رابط الدخول المباشر؛ وإن فشل أو لم يوجد رابط يستعمل رابط ماين كرافت.
+Future<bool> openGame(Map<String, dynamic> s) async {
+  final join = '${s['joinUrl'] ?? ''}'.trim();
+  if (join.isNotEmpty) {
+    final u = Uri.tryParse(join);
+    if (u != null && await _launch(u)) return true;
+  }
+  final mc = _mcUri(s);
+  if (mc != null && await _launch(mc)) return true;
+  return false;
+}
+
+// =====================================================================
 //  «العب الآن»: الأذونات ← دعوة صديق ← اللوحة العائمة ← فتح اللعبة
 // =====================================================================
 Future<void> playAternos(BuildContext context, String sid, Map<String, dynamic> s) async {
-  // 1) الأذونات المطلوبة كلها دفعة واحدة
-  var overlayOk = await GameOverlay.hasPermission();
-  if (!overlayOk) {
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: panel,
-        title: const Text('أذونات اللعب'),
-        content: const Text('للدردشة والمايك فوق اللعبة يحتاج التطبيق إذن «الظهور فوق التطبيقات الأخرى» والمايك. سيُفتح الآن طلب الإذن.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('تخطي')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('السماح')),
-        ],
-      ),
-    );
-    if (go == true) overlayOk = await GameOverlay.askPermission();
+  final prefs = await SharedPreferences.getInstance();
+  final wantOverlay = prefs.getBool('ov_on') ?? true;
+
+  // 1) الأذونات
+  var overlayOk = false;
+  if (wantOverlay) {
+    overlayOk = await GameOverlay.hasPermission();
+    if (!overlayOk && context.mounted) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          backgroundColor: panel,
+          title: const Text('أذونات اللعب'),
+          content: const Text('للدردشة والمايك فوق اللعبة يحتاج التطبيق إذن «الظهور فوق التطبيقات الأخرى» والمايك.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('تخطي')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('السماح')),
+          ],
+        ),
+      );
+      if (go == true) overlayOk = await GameOverlay.askPermission();
+    }
   }
   try {
     final r = AudioRecorder();
-    await r.hasPermission(); // يطلب إذن المايك إن لم يكن ممنوحاً
+    await r.hasPermission();
     await r.dispose();
   } catch (_) {}
   if (!context.mounted) return;
@@ -211,34 +229,22 @@ Future<void> playAternos(BuildContext context, String sid, Map<String, dynamic> 
   if (!context.mounted) return;
 
   // 3) الحضور + اللوحة العائمة
-  await PresenceBeat.join(sid);
-  var opened = false;
-  if (overlayOk) opened = await GameOverlay.open(room: sid, roomName: '${s['name']}');
-  if (!opened && context.mounted) _toast(context, 'الدردشة فوق اللعبة غير مفعّلة. ستجدها داخل صفحة السيرفر.');
+  PresenceBeat.join(sid);
+  if (wantOverlay && overlayOk) {
+    final ok = await GameOverlay.open(room: sid, roomName: '${s['name']}').timeout(const Duration(seconds: 8), onTimeout: () => false);
+    if (!ok && context.mounted) _toast(context, 'تعذّر تشغيل اللوحة العائمة. الدردشة متاحة داخل صفحة السيرفر.');
+    await Future.delayed(const Duration(milliseconds: 700));
+  }
 
   // 4) فتح اللعبة
-  final join = '${s['joinUrl'] ?? ''}'.trim();
-  final host = '${s['host'] ?? ''}';
-  final port = '${s['port'] ?? ''}';
-  Uri? uri;
-  if (join.isNotEmpty) {
-    uri = Uri.tryParse(join);
-  } else if (host.isNotEmpty && port.isNotEmpty) {
-    uri = Uri.parse('minecraft://?addExternalServer=${Uri.encodeComponent('${s['name']}')}|${Uri.encodeComponent('$host:$port')}');
-  }
-  var ok = false;
-  if (uri != null) {
-    try {
-      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {}
-  }
+  final ok = await openGame(s);
   if (!ok && context.mounted) {
     await showDialog(
       context: context,
       builder: (_) => AlertDialog(
         backgroundColor: panel,
         title: const Text('بيانات السيرفر'),
-        content: Text('الاسم: ${s['name']}\nالعنوان: $host\nالمنفذ: $port\n\nافتح ماين كرافت وأضف السيرفر يدوياً.'),
+        content: Text('الاسم: ${s['name']}\nالعنوان: ${s['host']}\nالمنفذ: ${s['port']}\n\nافتح ماين كرافت وأضف السيرفر يدوياً.'),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
       ),
     );
@@ -311,8 +317,8 @@ class AtServerPage extends StatefulWidget {
 }
 
 class _AtServerPageState extends State<AtServerPage> {
-  late final ChatController cc;
   bool busy = false;
+  Timer? _t;
 
   Map<String, dynamic> get s {
     final m = AtData.I.servers?.map[widget.sid];
@@ -323,7 +329,7 @@ class _AtServerPageState extends State<AtServerPage> {
   void initState() {
     super.initState();
     AtData.I.addListener(_r);
-    cc = ChatController(widget.sid, '${widget.initial['name']}');
+    _t = Timer.periodic(const Duration(seconds: 20), (_) => _r());
   }
 
   void _r() {
@@ -333,15 +339,14 @@ class _AtServerPageState extends State<AtServerPage> {
   @override
   void dispose() {
     AtData.I.removeListener(_r);
-    cc.dispose();
+    _t?.cancel();
     super.dispose();
   }
 
-  Future<void> command(String action) async {
+  Future<void> setRunning(bool on) async {
     setState(() => busy = true);
     try {
-      await Fb.push('commands', {'action': action, 'sid': widget.sid, 'by': Fb.uid, 'ts': {'.sv': 'timestamp'}});
-      _toast(context, AtData.I.bridgeOnline ? 'تم إرسال الأمر' : 'تم إرسال الأمر، لكن جهاز المطوّر غير متصل الآن بالجسر');
+      await Fb.put('liveStatus/${widget.sid}', on ? {'state': 'running', 'since': {'.sv': 'timestamp'}} : {'state': 'stopped'});
     } catch (e) {
       _toast(context, errText(e));
     }
@@ -402,10 +407,8 @@ class _AtServerPageState extends State<AtServerPage> {
   @override
   Widget build(BuildContext context) {
     final sv = s;
-    final st = AtData.I.stateOf(widget.sid);
-    final on = st == 'running';
-    final working = st == 'starting' || st == 'stopping' || st == 'unknown';
-    final live = AtData.I.liveOf(widget.sid);
+    final on = AtData.I.stateOf(widget.sid) == 'running';
+    final since = AtData.I.sinceOf(widget.sid);
     final top = MediaQuery.of(context).padding.top;
     return MbShell(
       child: Scaffold(
@@ -426,7 +429,7 @@ class _AtServerPageState extends State<AtServerPage> {
                   right: 18,
                   bottom: 16,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    StatusChip(on: on, busy: working, label: atLabel(st)),
+                    StatusChip(on: on, label: on ? 'شغّال • ${upFor(since)}' : 'مطفي'),
                     const SizedBox(height: 8),
                     Text('${sv['name']}', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, shadows: [Shadow(color: Colors.black, blurRadius: 8, offset: Offset(2, 2))])),
                   ]),
@@ -441,25 +444,44 @@ class _AtServerPageState extends State<AtServerPage> {
                 _row('اسم السيرفر', '${sv['name']}'),
                 _row('عنوان IP', '${sv['host'] ?? ''}'),
                 _row('المنفذ', '${sv['port'] ?? ''}'),
-                _row('اللاعبون', '${live['online'] ?? '-'} / ${sv['maxPlayers'] ?? '-'}'),
+                _row('الحد الأقصى للاعبين', '${sv['maxPlayers'] ?? '-'}'),
                 const SizedBox(height: 10),
                 PixButton(label: 'العب مباشرة', icon: Icons.sports_esports, height: 68, gem: 2, onTap: () => playAternos(context, widget.sid, sv)),
-                const SizedBox(height: 14),
-                Row(children: [
-                  Expanded(child: PixButton(label: 'تشغيل', icon: Icons.play_arrow, height: 56, busy: busy, onTap: (!busy && !on && st != 'starting') ? () => command('start') : null)),
-                  if (Fb.isAdmin) ...[
-                    const SizedBox(width: 12),
-                    Expanded(child: PixButton(label: 'إيقاف', icon: Icons.stop, height: 56, danger: true, gem: 1, onTap: (!busy && (on || st == 'starting')) ? () => command('stop') : null)),
-                  ],
-                ]),
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(AtData.I.bridgeOnline ? 'جسر أترنوس متصل: الأوامر تُنفَّذ تلقائياً.' : 'جسر أترنوس غير متصل: الأوامر تنتظر جهاز المطوّر.', style: TextStyle(color: AtData.I.bridgeOnline ? green : Colors.amberAccent, fontSize: 12)),
+                const SizedBox(height: 12),
+                PixButton(
+                  label: 'إضافة السيرفر إلى ماين كرافت',
+                  icon: Icons.add_to_queue,
+                  height: 52,
+                  gem: 3,
+                  onTap: () async {
+                    final mc = _mcUri(sv);
+                    if (mc == null || !await _launch(mc)) {
+                      if (context.mounted) _toast(context, 'تعذّر فتح ماين كرافت. أضف العنوان والمنفذ يدوياً.');
+                    }
+                  },
                 ),
-                const SizedBox(height: 18),
-                const Text('دردشة السيرفر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 8),
-                SizedBox(height: 440, child: ChatPanel(cc: cc, bgAlpha: 0.6)),
+                const SizedBox(height: 12),
+                PixButton(label: 'الدردشة والمايك', icon: Icons.forum, height: 52, gem: 1, onTap: () => Navigator.push(context, fadeRoute(AtChatPage(sid: widget.sid, name: '${sv['name']}')))),
+                if (Fb.isAdmin) ...[
+                  const SizedBox(height: 18),
+                  const Text('تحكم المطوّر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 10),
+                  PixButton(label: 'تشغيل (افتح موقع أترنوس)', icon: Icons.cloud, height: 58, onTap: () => Navigator.push(context, fadeRoute(const AternosWebPage()))),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(child: PixButton(label: 'تم التشغيل ✓', height: 54, busy: busy, onTap: (!busy && !on) ? () => setRunning(true) : null)),
+                    const SizedBox(width: 12),
+                    Expanded(child: PixButton(label: 'إطفاء', icon: Icons.stop, height: 54, danger: true, gem: 1, onTap: (!busy && on) ? () => setRunning(false) : null)),
+                  ]),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('شغّل السيرفر من موقع أترنوس بنفسك، ثم اضغط «تم التشغيل» ليظهر للجميع مع مدة التشغيل. «إطفاء» هنا يغيّر الحالة في التطبيق فقط.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  ),
+                ] else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text('حالة السيرفر (شغّال/مطفي) يحدّدها المطوّر.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  ),
                 const SizedBox(height: 30),
               ]),
             ),
@@ -468,6 +490,99 @@ class _AtServerPageState extends State<AtServerPage> {
       ),
     );
   }
+}
+
+// =====================================================================
+//  صفحة الدردشة والمايك (تُنشأ عند فتحها فقط حتى تبقى الصفحة الرئيسية خفيفة)
+// =====================================================================
+class AtChatPage extends StatefulWidget {
+  final String sid;
+  final String name;
+  const AtChatPage({super.key, required this.sid, required this.name});
+  @override
+  State<AtChatPage> createState() => _AtChatPageState();
+}
+
+class _AtChatPageState extends State<AtChatPage> {
+  late final ChatController cc = ChatController(widget.sid, widget.name);
+
+  @override
+  void dispose() {
+    cc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MbShell(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          resizeToAvoidBottomInset: true,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Column(
+                children: [
+                  Row(children: [
+                    GlassBtn(icon: Icons.arrow_forward, onTap: () => Navigator.pop(context)),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: green, fontSize: 22, fontWeight: FontWeight.w900))),
+                  ]),
+                  const SizedBox(height: 10),
+                  Expanded(child: ChatPanel(cc: cc, bgAlpha: 0.6)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+// =====================================================================
+//  موقع أترنوس داخل التطبيق (لتشغيل السيرفر يدوياً)
+// =====================================================================
+class AternosWebPage extends StatefulWidget {
+  const AternosWebPage({super.key});
+  @override
+  State<AternosWebPage> createState() => _AternosWebPageState();
+}
+
+class _AternosWebPageState extends State<AternosWebPage> {
+  int progress = 0;
+  late final WebViewController c = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..setNavigationDelegate(NavigationDelegate(onProgress: (p) {
+      if (mounted) setState(() => progress = p);
+    }))
+    ..loadRequest(Uri.parse('https://aternos.org/servers/'));
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: bg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(children: [
+                  GlassBtn(icon: Icons.arrow_forward, onTap: () => Navigator.pop(context)),
+                  const SizedBox(width: 10),
+                  const Expanded(child: Text('موقع أترنوس', style: TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 20))),
+                  GlassBtn(
+                    icon: Icons.undo,
+                    onTap: () async {
+                      if (await c.canGoBack()) await c.goBack();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  GlassBtn(icon: Icons.refresh, onTap: () => c.reload()),
+                ]),
+              ),
+              if (progress < 100) LinearProgressIndicator(value: progress / 100, color: green, minHeight: 3),
+              Expanded(child: ClipRect(child: WebViewWidget(controller: c))),
+            ],
+          ),
+        ),
+      );
 }
 
 // =====================================================================
@@ -480,7 +595,6 @@ Future<bool?> showAtServerDialog(BuildContext context, {String? sid, Map<String,
   final port = TextEditingController(text: '${i['port'] ?? ''}');
   final maxP = TextEditingController(text: '${i['maxPlayers'] ?? 20}');
   final join = TextEditingController(text: '${i['joinUrl'] ?? ''}');
-  final atName = TextEditingController(text: '${i['aternosName'] ?? ''}');
   var imgIdx = asInt(i['imgIdx'], 1);
   String? custom;
   String err = '';
@@ -500,7 +614,6 @@ Future<bool?> showAtServerDialog(BuildContext context, {String? sid, Map<String,
             TextField(controller: port, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'منفذ السيرفر (مثل 28539)')),
             TextField(controller: maxP, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد اللاعبين الأقصى')),
             TextField(controller: join, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الدخول المباشر من أترنوس', helperText: 'يظهر للمستخدمين كزر «العب الآن»')),
-            TextField(controller: atName, decoration: const InputDecoration(labelText: 'اسمه داخل حساب أترنوس (اختياري)', helperText: 'للتحكم عبر الجسر، إن اختلف عن الاسم')),
             const SizedBox(height: 14),
             const Align(alignment: Alignment.centerRight, child: Text('صورة السيرفر', style: TextStyle(fontWeight: FontWeight.w900))),
             const SizedBox(height: 8),
@@ -522,10 +635,12 @@ Future<bool?> showAtServerDialog(BuildContext context, {String? sid, Map<String,
                 onTap: () async {
                   try {
                     final b = await pickImageB64(w: 480, h: 270);
-                    if (b != null) setS(() {
-                          custom = b;
-                          imgIdx = 0;
-                        });
+                    if (b != null) {
+                      setS(() {
+                        custom = b;
+                        imgIdx = 0;
+                      });
+                    }
                   } catch (e) {
                     setS(() => err = errText(e));
                   }
@@ -569,7 +684,6 @@ Future<bool?> showAtServerDialog(BuildContext context, {String? sid, Map<String,
                         'port': port.text.trim(),
                         'maxPlayers': int.tryParse(maxP.text.trim()) ?? 20,
                         'joinUrl': join.text.trim(),
-                        'aternosName': atName.text.trim(),
                         'imgIdx': imgIdx,
                       };
                       var id = sid;
@@ -603,339 +717,4 @@ Future<bool?> showAtServerDialog(BuildContext context, {String? sid, Map<String,
     ),
   );
   return res;
-}
-
-// =====================================================================
-//  جسر أترنوس: متصفح WebView مسجَّل الدخول بحساب أترنوس الخاص بالمطوّر.
-//  يستقبل أوامر المستخدمين من Firebase وينفّذها بالضغط على أزرار الموقع نفسه،
-//  ويقرأ الحالة من الصفحة وينشرها للجميع.
-//  ملاحظة: مُحدِّدات عناصر الموقع (selectors) قد تحتاج ضبطاً حسب شكل الموقع الحالي.
-// =====================================================================
-class AternosBridge extends ChangeNotifier {
-  static final AternosBridge I = AternosBridge._();
-  AternosBridge._() {
-    ctl = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(NavigationDelegate(onPageFinished: (_) {
-        final c = _loaded;
-        if (c != null && !c.isCompleted) c.complete();
-      }))
-      ..loadRequest(Uri.parse('https://aternos.org/go/'));
-    _restore();
-  }
-
-  late final WebViewController ctl;
-  bool expanded = false;
-  bool running = false;
-  final List<String> logs = [];
-  Completer<void>? _loaded;
-  FbListen? _cmds;
-  Timer? _poll;
-  final Set<String> _seen = {};
-  final List<MapEntry<String, Map<String, dynamic>>> _queue = [];
-  bool _working = false;
-  int _rr = 0;
-  String _lastSel = '';
-
-  void _log(String m) {
-    final t = DateTime.now();
-    logs.add('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}  $m');
-    if (logs.length > 40) logs.removeAt(0);
-    notifyListeners();
-  }
-
-  Future<void> _restore() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      if (p.getBool('bridge_on') == true) await setRunning(true);
-    } catch (_) {}
-  }
-
-  /// يجبر إنشاء الجسر (واستعادة حالته المحفوظة) دون عرضه.
-  void touch() {}
-
-  void toggleExpanded() {
-    expanded = !expanded;
-    notifyListeners();
-  }
-
-  Future<void> setRunning(bool v) async {
-    if (v == running) return;
-    running = v;
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setBool('bridge_on', v);
-    } catch (_) {}
-    if (v) {
-      AtData.I.start();
-      _cmds = FbListen('commands')..addListener(_onCmds);
-      _poll = Timer.periodic(const Duration(seconds: 25), (_) => _pollOne());
-      _log('الجسر يعمل. بانتظار الأوامر.');
-      _heartbeat();
-    } else {
-      _poll?.cancel();
-      _cmds?.dispose();
-      _cmds = null;
-      _log('الجسر متوقف.');
-    }
-    notifyListeners();
-  }
-
-  Future<void> openLogin() async {
-    await ctl.loadRequest(Uri.parse('https://aternos.org/go/'));
-  }
-
-  Future<void> _heartbeat() async {
-    try {
-      await Fb.put('liveStatus/_bridge', {'ts': {'.sv': 'timestamp'}});
-    } catch (_) {}
-  }
-
-  void _onCmds() {
-    final m = _cmds?.map ?? {};
-    for (final e in m.entries) {
-      if (_seen.add(e.key)) _queue.add(MapEntry(e.key, asMap(e.value)));
-    }
-    _drain();
-  }
-
-  Future<void> _drain() async {
-    if (_working) return;
-    _working = true;
-    try {
-      while (_queue.isNotEmpty && running) {
-        final c = _queue.removeAt(0);
-        try {
-          await _runCmd('${c.value['sid']}', '${c.value['action']}');
-        } catch (e) {
-          _log('فشل الأمر: $e');
-        }
-        try {
-          await Fb.delete('commands/${c.key}');
-        } catch (_) {}
-      }
-    } finally {
-      _working = false;
-    }
-  }
-
-  // ---------- أدوات المتصفح ----------
-  Future<void> _goto(String url) async {
-    _loaded = Completer<void>();
-    await ctl.loadRequest(Uri.parse(url));
-    await _loaded!.future.timeout(const Duration(seconds: 25), onTimeout: () {});
-    await Future.delayed(const Duration(milliseconds: 2200));
-  }
-
-  Future<dynamic> _js(String code) async {
-    try {
-      dynamic v = await ctl.runJavaScriptReturningResult(code);
-      for (var i = 0; i < 3; i++) {
-        if (v is String) {
-          try {
-            v = jsonDecode(v);
-          } catch (_) {
-            break;
-          }
-        } else {
-          break;
-        }
-      }
-      return v;
-    } catch (e) {
-      _log('JS: $e');
-      return null;
-    }
-  }
-
-  Future<bool> _loggedIn() async {
-    final u = await ctl.currentUrl() ?? '';
-    return u.contains('aternos.org') && !u.contains('/go');
-  }
-
-  Future<void> _select(String serverName, {bool force = false}) async {
-    if (!force && _lastSel == serverName) {
-      final u = await ctl.currentUrl() ?? '';
-      if (u.contains('/server')) return;
-    }
-    await _goto('https://aternos.org/servers/');
-    final r = await _js('''(function(n){
-      n = (n||'').toLowerCase();
-      var cards = Array.prototype.slice.call(document.querySelectorAll('.server-body, .servers .server, .server-card'));
-      var t = null;
-      for (var i=0;i<cards.length;i++){ if (n && cards[i].innerText.toLowerCase().indexOf(n) >= 0){ t = cards[i]; break; } }
-      if (!t && cards.length === 1) t = cards[0];
-      if (!t) return JSON.stringify({ok:false, cards:cards.length});
-      t.click();
-      return JSON.stringify({ok:true});
-    })(${jsonEncode(serverName)})''');
-    _log('اختيار «$serverName»: $r');
-    await Future.delayed(const Duration(seconds: 3));
-    final u = await ctl.currentUrl() ?? '';
-    if (!u.contains('/server')) await _goto('https://aternos.org/server/');
-    _lastSel = serverName;
-  }
-
-  Future<Map<String, dynamic>> _readStatus() async {
-    final r = await _js('''(function(){
-      var s = document.querySelector('.status, .server-status');
-      var l = document.querySelector('.statuslabel-label, .statuslabel');
-      var txt = (l ? l.innerText : '') || '';
-      var cls = s ? (s.className || '') : '';
-      var pl = null;
-      var cand = ['#players', '.js-players', '.statusbar-players', '.server-players'];
-      for (var i=0;i<cand.length;i++){ var e = document.querySelector(cand[i]); if (e){ var m = (e.innerText||'').match(/(\\d+)\\s*\\/\\s*(\\d+)/); if (m){ pl = [parseInt(m[1]), parseInt(m[2])]; break; } } }
-      return JSON.stringify({cls: cls, txt: txt.trim(), pl: pl});
-    })()''');
-    return asMap(r);
-  }
-
-  String _classify(Map<String, dynamic> r) {
-    final s = ('${r['cls']} ${r['txt']}').toLowerCase();
-    if (s.contains('stopping') || s.contains('saving') || s.contains('يتوقف') || s.contains('حفظ')) return 'stopping';
-    if (s.contains('loading') || s.contains('starting') || s.contains('queue') || s.contains('waiting') || s.contains('preparing') || s.contains('تحميل') || s.contains('انتظار')) return 'starting';
-    if (s.contains('offline') || s.contains('غير متصل') || s.contains('مغلق')) return 'stopped';
-    if (s.contains('online') || s.contains('متصل') || s.contains('يعمل')) return 'running';
-    return 'unknown';
-  }
-
-  Future<void> _publish(String sid) async {
-    final r = await _readStatus();
-    final st = _classify(r);
-    final pl = r['pl'];
-    final data = <String, dynamic>{'state': st, 'ts': {'.sv': 'timestamp'}};
-    if (pl is List && pl.length == 2) {
-      data['online'] = pl[0];
-      data['max'] = pl[1];
-    } else if (st != 'running') {
-      data['online'] = 0;
-    }
-    try {
-      await Fb.put('liveStatus/$sid', data);
-      _log('الحالة: $st  (${r['txt']})');
-    } catch (e) {
-      _log('تعذّر نشر الحالة: $e');
-    }
-    _heartbeat();
-  }
-
-  String _nameFor(String sid) {
-    final s = asMap(AtData.I.servers?.map[sid]);
-    final a = '${s['aternosName'] ?? ''}'.trim();
-    return a.isNotEmpty ? a : '${s['name'] ?? ''}';
-  }
-
-  Future<void> _runCmd(String sid, String action) async {
-    if (AtData.I.servers?.map[sid] == null) {
-      _log('سيرفر غير موجود: $sid');
-      return;
-    }
-    if (!await _loggedIn()) {
-      _log('سجّل الدخول إلى أترنوس أولاً من نافذة الجسر.');
-      return;
-    }
-    await _select(_nameFor(sid));
-    final r = await _js(action == 'start'
-        ? '''(function(){ var b=document.querySelector('#start'); if(b && !b.disabled){ b.click(); return JSON.stringify('clicked-start'); } return JSON.stringify('no-start-button'); })()'''
-        : '''(function(){ var b=document.querySelector('#stop'); if(b && !b.disabled){ b.click(); return JSON.stringify('clicked-stop'); } return JSON.stringify('no-stop-button'); })()''');
-    _log('$action ← $r');
-    await Future.delayed(const Duration(seconds: 5));
-    // قد تظهر نافذة تأكيد الانتظار في الطابور
-    await _js('''(function(){ var c=document.querySelector('#confirm, .btn-confirm'); if(c){ c.click(); return JSON.stringify('confirmed'); } return JSON.stringify('none'); })()''');
-    await Future.delayed(const Duration(seconds: 3));
-    await _publish(sid);
-  }
-
-  Future<void> _pollOne() async {
-    if (!running || _working || _queue.isNotEmpty) return;
-    final list = AtData.I.list;
-    if (list.isEmpty) return;
-    _working = true;
-    try {
-      if (!await _loggedIn()) {
-        _log('غير مسجّل الدخول في أترنوس.');
-        return;
-      }
-      final e = list[_rr % list.length];
-      _rr++;
-      await _select(_nameFor(e.key));
-      await _publish(e.key);
-    } catch (e) {
-      _log('المراقبة: $e');
-    } finally {
-      _working = false;
-    }
-    _drain();
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    _cmds?.dispose();
-    super.dispose();
-  }
-}
-
-/// صفحة الجسر (للمطوّر): متصفح أترنوس كامل الشاشة + مفتاح تشغيل + سجل.
-/// ملاحظة: الأوامر تُنفَّذ طالما التطبيق مفتوح على جهاز المطوّر.
-class AternosBridgePage extends StatefulWidget {
-  const AternosBridgePage({super.key});
-  @override
-  State<AternosBridgePage> createState() => _AternosBridgePageState();
-}
-
-class _AternosBridgePageState extends State<AternosBridgePage> {
-  final b = AternosBridge.I;
-
-  @override
-  void initState() {
-    super.initState();
-    b.addListener(_r);
-  }
-
-  void _r() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    b.removeListener(_r);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: bg,
-        body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Row(children: [
-                  GlassBtn(icon: Icons.arrow_forward, onTap: () => Navigator.pop(context)),
-                  const SizedBox(width: 10),
-                  const Expanded(child: Text('جسر أترنوس', style: TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 20))),
-                  const Text('تشغيل'),
-                  Switch(value: b.running, onChanged: (v) => b.setRunning(v)),
-                  IconButton(icon: const Icon(Icons.login, color: green), tooltip: 'صفحة الدخول', onPressed: b.openLogin),
-                ]),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Container(
-                  height: 84,
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0x558BFF35))),
-                  child: SingleChildScrollView(
-                    reverse: true,
-                    child: Text(b.logs.isEmpty ? 'سجّل دخولك إلى أترنوس في الأسفل، ثم فعّل «تشغيل». أبقِ هذه الصفحة أو التطبيق مفتوحاً.' : b.logs.reversed.take(8).toList().reversed.join('\n'), style: const TextStyle(fontSize: 11, color: Colors.white70)),
-                  ),
-                ),
-              ),
-              Expanded(child: ClipRect(child: WebViewWidget(controller: b.ctl))),
-            ],
-          ),
-        ),
-      );
 }

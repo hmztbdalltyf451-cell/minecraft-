@@ -1,5 +1,6 @@
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import '../chat/overlay.dart';
 import '../fb/fb.dart';
@@ -379,6 +380,15 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   int rev = 0;
+  bool ovOn = true;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => ovOn = p.getBool('ov_on') ?? true);
+    });
+  }
 
   Future<void> rename() async {
     final c = TextEditingController(text: Fb.name);
@@ -449,6 +459,20 @@ class _ProfilePageState extends State<ProfilePage> {
                     Text('ID: ${Fb.handle}', style: const TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 18)),
                     if (Fb.isAdmin) const Padding(padding: EdgeInsets.only(top: 6), child: Text('الصلاحية: مطوّر', style: TextStyle(color: Colors.amberAccent))),
                   ]),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  decoration: glassBox(r: 18),
+                  child: SwitchListTile(
+                    value: ovOn,
+                    activeColor: green,
+                    title: const Text('اللوحة العائمة فوق اللعبة', style: TextStyle(fontWeight: FontWeight.w900)),
+                    onChanged: (v) async {
+                      setState(() => ovOn = v);
+                      final p = await SharedPreferences.getInstance();
+                      await p.setBool('ov_on', v);
+                    },
+                  ),
                 ),
                 const SizedBox(height: 20),
                 PixButton(label: 'تسجيل الخروج', icon: Icons.logout, danger: true, height: 58, onTap: logout),
