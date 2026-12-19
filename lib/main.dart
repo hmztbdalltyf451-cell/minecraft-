@@ -839,7 +839,7 @@ class _WelcomePageState extends State<WelcomePage> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final admin = Fb.isAdmin || Api.user?['role'] == 'admin';
-    final who = admin ? 'أبو عدي' : (Fb.name.isNotEmpty ? Fb.name : '${Api.user?['name'] ?? ''}');
+    final who = Fb.name.isNotEmpty ? Fb.name : '${Api.user?['name'] ?? ''}';
     return MbShell(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1656,6 +1656,7 @@ class _DashboardPageState extends State<DashboardPage> {
     super.initState();
     AtData.I.start();
     Notifs.I.start();
+    if (Fb.isAdmin) AternosBridge.I.touch();
     _lastInv = Notifs.I.invites.length;
     AtData.I.addListener(_rf);
     Notifs.I.addListener(_notifChanged);
@@ -1962,7 +1963,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         ],
                         if (Fb.isAdmin) ...[
                           const SizedBox(width: 8),
-                          GlassBtn(icon: Icons.hub, onTap: () => AternosBridge.I.toggleExpanded()),
+                          GlassBtn(icon: Icons.hub, onTap: () => Navigator.push(context, fadeRoute(const AternosBridgePage()))),
                         ],
                         const Spacer(),
                       ],
@@ -2027,7 +2028,6 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ),
           ),
-          if (Fb.isAdmin) const AternosDock(),
         ],
       ),
     );
