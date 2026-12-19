@@ -171,7 +171,6 @@ class VoiceEngine extends ChangeNotifier {
       } catch (_) {}
     }
     _first = false;
-    _ping();
   }
 
   Future<void> _enqueue(String uid, Uint8List wav) async {

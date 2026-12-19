@@ -47,6 +47,7 @@ class ChatController extends ChangeNotifier {
   late final VoiceEngine voice = VoiceEngine(room, muted);
   String seenKey = '';
   bool _disposed = false;
+  Timer? _thr;
 
   ChatController(this.room, this.roomName) {
     chat.addListener(_changed);
@@ -56,8 +57,13 @@ class ChatController extends ChangeNotifier {
     voice.start();
   }
 
+  /// نجمّع التحديثات (150ms) حتى لا نُثقل الواجهة، خصوصاً داخل اللعبة.
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed || _thr != null) return;
+    _thr = Timer(const Duration(milliseconds: 150), () {
+      _thr = null;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   List<MapEntry<String, Map<String, dynamic>>> get messages {
@@ -79,7 +85,9 @@ class ChatController extends ChangeNotifier {
   }
 
   void markRead() {
-    seenKey = lastKey;
+    final k = lastKey;
+    if (k == seenKey) return; // مهم: بدون هذا الشرط تحدث حلقة لا نهائية
+    seenKey = k;
     _changed();
   }
 
@@ -116,6 +124,7 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _thr?.cancel();
     chat.dispose();
     presence.dispose();
     muted.dispose();
@@ -148,7 +157,7 @@ class _ChatPanelState extends State<ChatPanel> {
     super.initState();
     cc.addListener(_onCc);
     cc.markRead();
-    _t = Timer.periodic(const Duration(seconds: 5), (_) {
+    _t = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -290,61 +299,72 @@ class _ChatPanelState extends State<ChatPanel> {
               child: Text(v.error ?? err, style: const TextStyle(color: Colors.redAccent, fontSize: 11)),
             ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              // مايك: اضغط مطولاً للتحدث
+              // مايك: مربع كبير، اضغط مطولاً للتحدث
               Listener(
                 onPointerDown: (_) => v.startTalk(),
                 onPointerUp: (_) => v.stopTalk(),
                 onPointerCancel: (_) => v.stopTalk(),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
-                  width: v.talking ? 54 : 48,
-                  height: v.talking ? 54 : 48,
+                  width: 92,
+                  height: 92,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: v.talking ? _green : const Color(0x33000000),
-                    border: Border.all(color: _green, width: 2),
-                    boxShadow: v.talking ? const [BoxShadow(color: Color(0xAA8BFF35), blurRadius: 18)] : null,
+                    borderRadius: BorderRadius.circular(18),
+                    color: v.talking ? _green : const Color(0x44000000),
+                    border: Border.all(color: _green, width: 2.5),
+                    boxShadow: v.talking ? const [BoxShadow(color: Color(0xAA8BFF35), blurRadius: 20)] : null,
                   ),
-                  child: Icon(Icons.mic, color: v.talking ? Colors.black : _green),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.mic, size: 42, color: v.talking ? Colors.black : _green),
+                      Text(v.talking ? 'تتحدث...' : 'اضغط مطولاً', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: v.talking ? Colors.black : Colors.white70)),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               Expanded(
-                child: TextField(
-                  controller: input,
-                  maxLength: 500,
-                  maxLines: 1,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => send(),
-                  style: const TextStyle(fontSize: 14),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: 'اكتب رسالة...',
-                    isDense: true,
-                    filled: true,
-                    fillColor: const Color(0x66000000),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0x558BFF35))),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0x558BFF35))),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              GestureDetector(
-                onTap: send,
-                child: Container(
-                  width: 52,
-                  height: 48,
-                  decoration: BoxDecoration(color: _green, borderRadius: BorderRadius.circular(14)),
-                  child: sending
-                      ? const Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.black))
-                      : const Icon(Icons.send, color: Colors.black),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: input,
+                      maxLength: 500,
+                      maxLines: 1,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => send(),
+                      style: const TextStyle(fontSize: 14),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hintText: 'اكتب رسالة...',
+                        isDense: true,
+                        filled: true,
+                        fillColor: const Color(0x66000000),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0x558BFF35))),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0x558BFF35))),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: send,
+                      child: Container(
+                        height: 40,
+                        width: double.infinity,
+                        decoration: BoxDecoration(color: _green, borderRadius: BorderRadius.circular(14)),
+                        child: sending
+                            ? const Padding(padding: EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.black))
+                            : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.send, color: Colors.black, size: 20), SizedBox(width: 6), Text('إرسال', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900))]),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          if (v.talking) const Padding(padding: EdgeInsets.only(top: 4), child: Text('تتحدث الآن... ارفع إصبعك للإيقاف', style: TextStyle(color: _green, fontSize: 11))),
         ],
       ),
     );

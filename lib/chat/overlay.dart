@@ -118,7 +118,7 @@ class _OverlayRootState extends State<_OverlayRoot> {
     setState(() => open = true);
     cc?.markRead();
     try {
-      await FlutterOverlayWindow.resizeOverlay(330, 470, false);
+      await FlutterOverlayWindow.resizeOverlay(340, 500, false);
     } catch (_) {}
   }
 
@@ -141,12 +141,28 @@ class _OverlayRootState extends State<_OverlayRoot> {
   @override
   Widget build(BuildContext context) {
     final c = cc;
+    if (c == null && error.isNotEmpty && open) {
+      return Material(
+        color: Colors.transparent,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: const Color(0xEE080B10), borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.redAccent, width: 2)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('تعذّر تشغيل الدردشة', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 8),
+            Text(error, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+            const SizedBox(height: 10),
+            FilledButton(onPressed: _quit, child: const Text('إغلاق')),
+          ]),
+        ),
+      );
+    }
     if (c == null) {
       return Material(
         color: Colors.transparent,
         child: Center(
           child: GestureDetector(
-            onTap: error.isEmpty ? null : _quit,
+            onTap: error.isEmpty ? null : _openPanel,
             child: Container(
               width: 60,
               height: 60,
