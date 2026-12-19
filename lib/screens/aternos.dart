@@ -651,6 +651,9 @@ class AternosBridge extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// يجبر إنشاء الجسر (واستعادة حالته المحفوظة) دون عرضه.
+  void touch() {}
+
   void toggleExpanded() {
     expanded = !expanded;
     notifyListeners();
@@ -873,56 +876,66 @@ class AternosBridge extends ChangeNotifier {
   }
 }
 
-/// نافذة الجسر: تبقى مركّبة في الشاشة الرئيسية (مصغّرة جداً) كي يبقى المتصفح حيّاً.
-class AternosDock extends StatelessWidget {
-  const AternosDock({super.key});
+/// صفحة الجسر (للمطوّر): متصفح أترنوس كامل الشاشة + مفتاح تشغيل + سجل.
+/// ملاحظة: الأوامر تُنفَّذ طالما التطبيق مفتوح على جهاز المطوّر.
+class AternosBridgePage extends StatefulWidget {
+  const AternosBridgePage({super.key});
+  @override
+  State<AternosBridgePage> createState() => _AternosBridgePageState();
+}
+
+class _AternosBridgePageState extends State<AternosBridgePage> {
+  final b = AternosBridge.I;
 
   @override
-  Widget build(BuildContext context) {
-    final b = AternosBridge.I;
-    return AnimatedBuilder(
-      animation: b,
-      builder: (context, _) {
-        final h = MediaQuery.of(context).size.height;
-        return Align(
-          alignment: Alignment.bottomCenter,
-          child: Container(
-            width: b.expanded ? double.infinity : 2,
-            height: b.expanded ? h * 0.72 : 2,
-            decoration: b.expanded ? BoxDecoration(color: const Color(0xF2080B10), borderRadius: const BorderRadius.vertical(top: Radius.circular(20)), border: Border.all(color: green, width: 2)) : null,
-            clipBehavior: Clip.hardEdge,
-            child: Column(
-              children: [
-                if (b.expanded) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                    child: Row(children: [
-                      const Text('جسر أترنوس', style: TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 18)),
-                      const Spacer(),
-                      const Text('تشغيل'),
-                      Switch(value: b.running, onChanged: (v) => b.setRunning(v)),
-                      IconButton(icon: const Icon(Icons.login, color: green), tooltip: 'صفحة الدخول', onPressed: b.openLogin),
-                      IconButton(icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white), onPressed: b.toggleExpanded),
-                    ]),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Container(
-                      height: 64,
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(10)),
-                      child: SingleChildScrollView(reverse: true, child: Text(b.logs.isEmpty ? 'سجّل دخولك إلى أترنوس في الأسفل ثم فعّل «تشغيل».' : b.logs.reversed.take(6).toList().reversed.join('\n'), style: const TextStyle(fontSize: 10.5, color: Colors.white70))),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                ],
-                Expanded(child: WebViewWidget(controller: b.ctl)),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+  void initState() {
+    super.initState();
+    b.addListener(_r);
   }
+
+  void _r() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    b.removeListener(_r);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: bg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Row(children: [
+                  GlassBtn(icon: Icons.arrow_forward, onTap: () => Navigator.pop(context)),
+                  const SizedBox(width: 10),
+                  const Expanded(child: Text('جسر أترنوس', style: TextStyle(color: green, fontWeight: FontWeight.w900, fontSize: 20))),
+                  const Text('تشغيل'),
+                  Switch(value: b.running, onChanged: (v) => b.setRunning(v)),
+                  IconButton(icon: const Icon(Icons.login, color: green), tooltip: 'صفحة الدخول', onPressed: b.openLogin),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Container(
+                  height: 84,
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0x558BFF35))),
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    child: Text(b.logs.isEmpty ? 'سجّل دخولك إلى أترنوس في الأسفل، ثم فعّل «تشغيل». أبقِ هذه الصفحة أو التطبيق مفتوحاً.' : b.logs.reversed.take(8).toList().reversed.join('\n'), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                  ),
+                ),
+              ),
+              Expanded(child: ClipRect(child: WebViewWidget(controller: b.ctl))),
+            ],
+          ),
+        ),
+      );
 }
